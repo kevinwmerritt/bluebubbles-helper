@@ -421,13 +421,44 @@ NSMutableArray* vettedAliases;
 
         IMChat *chat;
         if (handles.count > 1) {
-            chat = [[IMChatRegistry sharedInstance] chatForIMHandles:(handles)];
+            BOOL forceNew = [data[@"forceNew"] isKindOfClass:[NSNumber class]]
+                && [data[@"forceNew"] boolValue];
+            SEL forcedSelector = @selector(_ck_chatForHandles:displayName:lastAddressedHandle:lastAddressedSIMID:joinedChatsOnly:findMatchingNamedGroups:createIfNecessary:);
+            IMChatRegistry *chatRegistry = [IMChatRegistry sharedInstance];
+
+            if (forceNew) {
+                if (![chatRegistry respondsToSelector:forcedSelector]) {
+                    [[NetworkController sharedInstance] sendMessage: @{@"transactionId": transaction, @"error": @"Forced group creation is not supported by this version of IMCore!"}];
+                    return;
+                }
+
+                chat = [chatRegistry _ck_chatForHandles:(handles)
+                                             displayName:nil
+                                     lastAddressedHandle:nil
+                                        lastAddressedSIMID:nil
+                                        joinedChatsOnly:NO
+                              findMatchingNamedGroups:NO
+                                      createIfNecessary:YES];
+                DLog(@"BLUEBUBBLESHELPER: Created forced group %@", [chat guid]);
+            } else {
+                chat = [chatRegistry chatForIMHandles:(handles)];
+            }
         } else {
             chat = [[IMChatRegistry sharedInstance] chatForIMHandle:(handles[0])];
         }
+        if (chat == nil) {
+            [[NetworkController sharedInstance] sendMessage: @{@"transactionId": transaction, @"error": @"Failed to create chat!"}];
+            return;
+        }
+
         NSMutableDictionary *mutableData = [[NSMutableDictionary alloc] initWithDictionary:data];
         [mutableData setValue:[chat guid] forKey:@"chatGuid"];
-        [BlueBubblesHelper sendMessage:(mutableData) transfers:nil attributedString:nil transaction:(transaction)];
+        NSString *firstMessage = [data[@"message"] isKindOfClass:[NSString class]] ? data[@"message"] : nil;
+        if (firstMessage == nil || [firstMessage length] == 0) {
+            [[NetworkController sharedInstance] sendMessage:@{@"transactionId": transaction, @"identifier": [chat guid]}];
+        } else {
+            [BlueBubblesHelper sendMessage:(mutableData) transfers:nil attributedString:nil transaction:(transaction)];
+        }
     // If server tells us to delete a chat
     } else if ([event isEqualToString:@"delete-chat"]) {
         IMChat *chat = [BlueBubblesHelper getChat: data[@"chatGuid"] :transaction];
@@ -1408,5 +1439,3 @@ ZKSwizzleInterface(BBH_IMAccount, IMAccount, NSObject)
 //}
 //
 //@end
-
-
